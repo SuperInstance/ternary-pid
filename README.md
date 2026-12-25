@@ -51,9 +51,18 @@ When $|e(t)| < e_{\text{dead}}$, output is forced to 0 and the integral slowly b
 
 $$I_{\text{acc}} \leftarrow 0.95 \cdot I_{\text{acc}}$$
 
+The derivative filter keeps running inside the deadband.
+
 This prevents limit-cycle oscillation around the setpoint.
 
 **Complexity:** O(1) per update — fixed work regardless of history length.
+
+### Bad samples
+
+A sample is ignored when the error is NaN or infinite. It is also ignored when
+a gain is not finite, `deadband` is NaN, `integral_limit` is negative or NaN, or
+`derivative_filter` is outside 0 to 1. `update` then returns 0, `update_raw`
+returns NaN, the state does not change, and `rejected()` counts it.
 
 ### Cascade Control
 
@@ -91,7 +100,7 @@ assert_eq!(pid.update(10.0, 8.0), 1); // error=2.0 outside
 let mut pid = TernaryPid::new(0.0, 1.0, 0.0);
 pid.integral_limit = 10.0;
 for _ in 0..1000 { pid.update(100.0, 0.0); }
-assert!(pid.integral <= 10.0); // integral never exceeds limit
+assert!(pid.integral() <= 10.0); // integral never exceeds limit
 
 // Cascade controller
 let outer = TernaryPid::new(1.0, 0.1, 0.0);
@@ -114,6 +123,8 @@ assert_eq!(cmd, 1); // feedforward adjusts setpoint up
 | `.update(setpoint, meas) → i8` | Compute ternary command |
 | `.update_raw(setpoint, meas) → f64` | Raw (float) PID output |
 | `.reset()` | Clear integral, derivative, history |
+| `.integral()` | Read the accumulated integral |
+| `.rejected()` | Count of ignored samples |
 | `.deadband`, `.integral_limit`, `.derivative_filter` | Tunable parameters |
 | `CascadePid::new(outer, inner)` | Two-loop cascade controller |
 | `.update(sp, outer_meas, inner_meas) → i8` | Cascade update |

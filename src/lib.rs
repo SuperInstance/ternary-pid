@@ -20,6 +20,7 @@ pub struct TernaryPid {
     prev_error: f64,
     filtered_derivative: f64,
     initialized: bool,
+    rejected: u64,
 }
 
 impl TernaryPid {
@@ -35,6 +36,7 @@ impl TernaryPid {
             prev_error: 0.0,
             filtered_derivative: 0.0,
             initialized: false,
+            rejected: 0,
         }
     }
 
@@ -44,8 +46,14 @@ impl TernaryPid {
     /// therefore carry implicit units: `ki` is per-sample and `kd` is in
     /// samples. Callers sampling at a different rate must scale `ki` and
     /// `kd` accordingly.
+    ///
+    /// A sample or a setting that cannot be used (see [`Self::rejected`])
+    /// returns 0 and leaves the controller state as it was.
     pub fn update(&mut self, setpoint: f64, measurement: f64) -> i8 {
         let error = setpoint - measurement;
+        if !self.accepts(error) {
+            return 0;
+        }
 
         // Deadband check
         if error.abs() < self.deadband {
@@ -54,8 +62,7 @@ impl TernaryPid {
                                    // sample does not compute a derivative against a stale error
                                    // (huge bogus spike) or skip the derivative entirely
                                    // (treated as uninitialized). See test_deadband_does_not_break_derivative.
-            self.prev_error = error;
-            self.initialized = true;
+            self.step_derivative(error);
             return 0;
         }
 
@@ -77,9 +84,59 @@ impl TernaryPid {
     /// and other callers that need the continuous (unquantized) signal.
     /// Anti-windup clamping of the integral still applies. The ternary
     /// `update()` is the only entry point that quantizes.
+    ///
+    /// Returns NaN, without touching the state, for a sample or a setting
+    /// that cannot be used.
     pub fn update_raw(&mut self, setpoint: f64, measurement: f64) -> f64 {
         let error = setpoint - measurement;
+        if !self.accepts(error) {
+            return f64::NAN;
+        }
         self.compute_pid(error)
+    }
+
+    /// The accumulated (clamped) integral of the error.
+    pub fn integral(&self) -> f64 {
+        self.integral
+    }
+
+    /// How many samples have been rejected since the controller was made.
+    ///
+    /// A sample is rejected when the error is not finite, a gain is not
+    /// finite, `deadband` is NaN, `integral_limit` is negative or NaN, or
+    /// `derivative_filter` is outside 0 to 1. `reset()` keeps the count.
+    pub fn rejected(&self) -> u64 {
+        self.rejected
+    }
+
+    fn accepts(&mut self, error: f64) -> bool {
+        let usable = error.is_finite()
+            && self.kp.is_finite()
+            && self.ki.is_finite()
+            && self.kd.is_finite()
+            && !self.deadband.is_nan()
+            && self.integral_limit >= 0.0
+            && (0.0..=1.0).contains(&self.derivative_filter);
+        if !usable {
+            self.rejected = self.rejected.saturating_add(1);
+        }
+        usable
+    }
+
+    /// Advance the low-pass filtered derivative by one sample.
+    fn step_derivative(&mut self, error: f64) -> f64 {
+        let derivative = if self.initialized {
+            let raw_d = (error - self.prev_error).clamp(-f64::MAX, f64::MAX);
+            self.filtered_derivative = (self.derivative_filter * raw_d
+                + (1.0 - self.derivative_filter) * self.filtered_derivative)
+                .clamp(-f64::MAX, f64::MAX);
+            self.filtered_derivative
+        } else {
+            0.0
+        };
+        self.prev_error = error;
+        self.initialized = true;
+        derivative
     }
 
     /// Shared discrete PID core. Does not apply the deadband; callers
@@ -88,26 +145,14 @@ impl TernaryPid {
         // Proportional
         let p = self.kp * error;
 
-        // Integral with anti-windup
-        self.integral += error;
-        self.integral = self
-            .integral
-            .clamp(-self.integral_limit, self.integral_limit);
+        // Integral with anti-windup. It stays finite even with an infinite
+        // limit, so that one overflow cannot turn later outputs into NaN.
+        let limit = self.integral_limit.min(f64::MAX);
+        self.integral = (self.integral + error).clamp(-limit, limit);
         let i = self.ki * self.integral;
 
         // Derivative with first-order low-pass filtering
-        let derivative = if self.initialized {
-            let raw_d = error - self.prev_error;
-            self.filtered_derivative = self.derivative_filter * raw_d
-                + (1.0 - self.derivative_filter) * self.filtered_derivative;
-            self.filtered_derivative
-        } else {
-            0.0
-        };
-        let d = self.kd * derivative;
-
-        self.prev_error = error;
-        self.initialized = true;
+        let d = self.kd * self.step_derivative(error);
 
         p + i + d
     }
@@ -168,6 +213,11 @@ impl FeedforwardPid {
         self.pid.update(adjusted_setpoint, measurement)
     }
 }
+
+/// Compiles and runs the README examples.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
 
 #[cfg(test)]
 mod tests {

@@ -17,7 +17,7 @@ Use in your code:
 use ternary_pid::TernaryPid;
 
 let mut pid = TernaryPid::new(1.0, 0.1, 0.05);
-let output = pid.update(0.0, 1.0, 0.01);
+let output = pid.update(0.0, 1.0); // setpoint, measurement
 ```
 
 ## 📚 Available Documentation
@@ -30,7 +30,7 @@ let output = pid.update(0.0, 1.0, 0.01);
 
 ## 🔗 Integration
 
-This crate is part of the [SuperInstance ternary fleet](https://github.com/SuperInstance). It uses the canonical `Ternary` type from `ternary-types` for cross-crate compatibility.
+This crate is part of the [SuperInstance ternary fleet](https://github.com/SuperInstance). It has no dependencies. Output is a plain `i8`.
 
 ## 📄 License
 
