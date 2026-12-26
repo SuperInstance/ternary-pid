@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.1] - 2026-12-25
+
+### Fixed
+- One NaN or infinite sample left the integral as NaN, so the output was 0
+  for ever. Such samples are now ignored and counted by `rejected()`.
+- A negative or NaN `integral_limit` panicked. It now gives output 0, as do a
+  NaN `deadband`, non-finite gains and a filter outside 0 to 1.
+- The derivative filter froze inside the deadband, so an old derivative could
+  drive the output the wrong way long afterwards.
+- With an infinite `integral_limit`, overflow could turn the output into NaN.
+- The README quick start read a private field and did not compile.
+
+### Added
+- `integral()` and `rejected()`.
+
 ## [Unreleased] - 2026-07-11 — Production hardening pass
 
 ### Fixed
